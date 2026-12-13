@@ -198,6 +198,7 @@
                 <exclude name="**/cades/test/CAdESLTATest.java"/>
                 <exclude name="**/cades/test/AllTests.java"/>
                 <exclude name="**/pkix/test/PKIXCertPathReviewerPolicyTreeTest.java"/>
+                <exclude name="**/pkix/test/PKIXCertPathReviewerCrlDistPointTest.java"/>
                 <exclude name="**/cms/test/NewSignedDataStreamTest.java"/>
                 <exclude name="**/cms/test/DefiniteLengthLargeDataTest.java"/>
                 <exclude name="**/cert/ocsp/test/AllTests.java"/>
