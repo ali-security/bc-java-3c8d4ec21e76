@@ -1,3 +1,44 @@
 language: java
-jdk:
-  - openjdk8
+dist: jammy
+
+# Gradle 9.1.0 (the wrapper) cannot start on openjdk8 and prov compiles a
+# Java 25 source set, so install Temurin 8/11/17/21/25 and export BC_JDK*
+# exactly as ci/test.sh does (enables the per-JDK prov/tls test legs).
+before_install:
+  - |
+    for v in 8 11 17 21 25; do
+      mkdir -p "$HOME/seal-jdk$v"
+      curl -fsSL --retry 3 "https://api.adoptium.net/v3/binary/latest/$v/ga/linux/x64/jdk/hotspot/normal/eclipse" | tar -xz -C "$HOME/seal-jdk$v" --strip-components=1
+    done
+  - export BC_JDK8=$HOME/seal-jdk8 BC_JDK11=$HOME/seal-jdk11 BC_JDK17=$HOME/seal-jdk17 BC_JDK21=$HOME/seal-jdk21 BC_JDK25=$HOME/seal-jdk25
+  - export JAVA_HOME=$BC_JDK25 PATH=$BC_JDK25/bin:$PATH
+  - java -version
+  - mkdir -p "$TRAVIS_BUILD_DIR/../bc-test-data"
+  - curl -fsSL --retry 3 https://codeload.github.com/bcgit/bc-test-data/tar.gz/refs/tags/r1rv85 | tar -xz -C "$TRAVIS_BUILD_DIR/../bc-test-data" --strip-components=1
+  - export BC_TEST_DATA_HOME=$(cd "$TRAVIS_BUILD_DIR/../bc-test-data" && pwd)
+
+install: true
+
+# Upstream runs `./gradlew clean build` over every module; split across jobs
+# to stay under Travis' 50-minute job limit.
+jobs:
+  include:
+    - name: "core (non-pqc)"
+      env: SEAL_GRADLE_ARGS="-PexcludeTests=org.bouncycastle.pqc.* :core:test"
+    - name: "core (pqc)"
+      env: SEAL_GRADLE_ARGS=":core:test --tests org.bouncycastle.pqc.*"
+    - name: "prov (JDK 25 + test8/11/15/17/25)"
+      env: SEAL_GRADLE_ARGS=":prov:test"
+    - name: "util pkix pg"
+      env: SEAL_GRADLE_ARGS=":util:test :pkix:test :pg:test"
+    - name: "tls (JDK 25 + per-JDK legs)"
+      env: SEAL_GRADLE_ARGS=":tls:test"
+    - name: "mls mail jmail test"
+      env: SEAL_GRADLE_ARGS=":mls:test :mail:test :jmail:test :test:test"
+
+script:
+  - (while true; do echo "keepalive $(date -u)"; sleep 300; done) &
+  - KEEPALIVE_PID=$!
+  - bash -c "set -f -o pipefail; ./gradlew --no-daemon --console=plain -s --continue --init-script ci/seal-init.gradle $SEAL_GRADLE_ARGS"
+  - kill $KEEPALIVE_PID
+  - cat build/seal-test-report.txt

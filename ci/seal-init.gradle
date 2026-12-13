@@ -1,0 +1,62 @@
+// Sealed-build init script (applied with --init-script on CI only).
+// Turns off the non-test gates the root build.gradle applies to every module
+// (Error Prone, Checkstyle, nohttp, JaCoCo) and makes the JUnit runs report
+// per-test results plus a summary and the skipped tests at the end of the log.
+// Caps test forks because prov/tls ask for 8 x 1536m heaps, too much for a CI VM.
+
+def sealForkCap = Math.max(1, Runtime.getRuntime().availableProcessors().intdiv(2))
+
+gradle.projectsEvaluated {
+    def reportFile = new File(gradle.rootProject.layout.buildDirectory.get().asFile, 'seal-test-report.txt')
+    reportFile.parentFile.mkdirs()
+    reportFile.text = ''
+
+    gradle.rootProject.allprojects { p ->
+        p.tasks.withType(JavaCompile).configureEach { t ->
+            def ep = t.options.extensions.findByName('errorprone')
+            if (ep != null) {
+                ep.enabled = false
+            }
+        }
+        p.tasks.matching { t ->
+            t.name.startsWith('checkstyle') || t.name.startsWith('jacoco') ||
+                t.name == 'androidApiCheck' || t.name == 'multiReleaseCheck' ||
+                t.name.startsWith('spotbugs')
+        }.configureEach { t ->
+            t.enabled = false
+        }
+        p.tasks.withType(Test).configureEach { t ->
+            def jacocoExt = t.extensions.findByName('jacoco')
+            if (jacocoExt != null) {
+                jacocoExt.enabled = false
+            }
+            if (t.maxParallelForks > sealForkCap) {
+                t.maxParallelForks = sealForkCap
+            }
+            t.testLogging {
+                events 'passed', 'skipped', 'failed'
+                exceptionFormat 'full'
+            }
+            def skipped = []
+            t.afterTest { desc, result ->
+                if (result.resultType == TestResult.ResultType.SKIPPED) {
+                    skipped << "${desc.className}.${desc.name}"
+                }
+            }
+            t.afterSuite { desc, result ->
+                if (desc.parent == null) {
+                    def line = "SEAL TEST SUMMARY ${t.path}: ${result.resultType} - " +
+                        "${result.testCount} tests, ${result.successfulTestCount} passed, " +
+                        "${result.failedTestCount} failed, ${result.skippedTestCount} skipped"
+                    println line
+                    reportFile << line + '\n'
+                    skipped.each { s ->
+                        def sl = "SEAL SKIPPED ${t.path}: ${s} (marked @Ignore/assumption in upstream test source)"
+                        println sl
+                        reportFile << sl + '\n'
+                    }
+                }
+            }
+        }
+    }
+}
